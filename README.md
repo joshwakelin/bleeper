@@ -1,7 +1,7 @@
 # Bleeper
 
 Bleeper (or BLEeper) allows tracking of any Bluetooth device via Apple's Find My network and store every location
-report to AWS — no OpenHaystack app required.
+report to AWS without the overhead of OpenHaystack.
 
 ```
 Adafruit Feather nRF52840
@@ -181,10 +181,10 @@ This project:
 
 ## Security notes
 
-- `keys.json` contains your private key — **back it up and never commit it**
-- Your Apple ID credentials are used only to generate `session.json` locally
-- The anisette server runs entirely on your machine
-- AWS IAM role is scoped to only the specific DynamoDB table
+- `keys.json` contains your private key — **never share / upload and keep backuops**
+- Your Apple ID credentials are used only to generate `session.json` locally. This is why a mac is needed.
+- The anisette server runs entirely on **your** machine.
+- AWS IAM role is scoped to only the specific DynamoDB table.
 
 ---
 
