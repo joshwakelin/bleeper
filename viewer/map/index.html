@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>bleeper — live map</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0d1117;
+      color: #e6edf3;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* ── Header ── */
+    #header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 18px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      z-index: 1000;
+      flex-shrink: 0;
+    }
+    #header-left { display: flex; align-items: center; gap: 10px; }
+    #header h1 { font-size: 16px; font-weight: 700; letter-spacing: 0.5px; color: #58a6ff; }
+    #header h1 span { color: #8b949e; font-weight: 400; font-size: 13px; margin-left: 6px; }
+
+    #pulse-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: #3fb950;
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.4; transform: scale(1.3); }
+    }
+
+    #status-bar { font-size: 12px; color: #8b949e; display: flex; align-items: center; gap: 14px; }
+    #countdown { font-variant-numeric: tabular-nums; color: #58a6ff; }
+
+    /* ── Legend strip ── */
+    #legend {
+      display: flex;
+      gap: 8px;
+      padding: 8px 18px;
+      background: #0d1117;
+      border-bottom: 1px solid #21262d;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+      align-items: center;
+    }
+
+    .legend-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 20px;
+      background: #161b22;
+      border: 1px solid #30363d;
+      font-size: 12px;
+      cursor: pointer;
+      transition: border-color 0.15s, opacity 0.15s;
+      user-select: none;
+      position: relative;
+    }
+    .legend-chip:hover { border-color: #58a6ff; }
+    .legend-chip.dimmed { opacity: 0.35; }
+    .legend-chip.history-active { border-color: #f0883e; background: #1f1610; }
+    .legend-chip.stale { border-color: #3d2020; }
+    .legend-chip.stale .legend-dot { opacity: 0.4; filter: grayscale(0.7); }
+    .legend-chip.stale .legend-label { color: #6e7681; }
+    .legend-chip.stale .legend-time { color: #f85149; font-weight: 600; }
+    .stale-icon { font-size: 13px; margin-left: 2px; }
+
+    /* Stale marker on map */
+    .stale-marker-inner {
+      display: flex; align-items: center; justify-content: center;
+      width: 26px; height: 26px;
+      border-radius: 50%;
+      background: rgba(248, 81, 73, 0.15);
+      border: 1.5px solid rgba(248, 81, 73, 0.4);
+      font-size: 14px;
+      animation: stale-pulse 3s ease-in-out infinite;
+    }
+    @keyframes stale-pulse {
+      0%, 100% { opacity: 0.5; transform: scale(1); }
+      50%       { opacity: 1;   transform: scale(1.1); }
+    }
+
+    .legend-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .legend-label { color: #e6edf3; font-weight: 500; }
+    .legend-time  { color: #8b949e; font-size: 11px; }
+
+    /* History button inside chip */
+    .history-btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px; height: 18px;
+      border-radius: 50%;
+      background: #21262d;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      font-size: 10px;
+      cursor: pointer;
+      margin-left: 2px;
+      flex-shrink: 0;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+      line-height: 1;
+    }
+    .history-btn:hover { background: #f0883e22; border-color: #f0883e; color: #f0883e; }
+    .history-btn.active { background: #f0883e33; border-color: #f0883e; color: #f0883e; }
+
+    /* ── History panel (slides in from right) ── */
+    #history-panel {
+      position: fixed;
+      top: 0; right: -340px;
+      width: 320px;
+      height: 100vh;
+      background: #161b22;
+      border-left: 1px solid #30363d;
+      z-index: 2000;
+      display: flex;
+      flex-direction: column;
+      transition: right 0.25s ease;
+      box-shadow: -8px 0 24px rgba(0,0,0,0.4);
+    }
+    #history-panel.open { right: 0; }
+
+    #history-panel-header {
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid #21262d;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    #history-panel-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #e6edf3;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    #history-close {
+      width: 24px; height: 24px;
+      border-radius: 6px;
+      background: transparent;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      cursor: pointer;
+      font-size: 14px;
+      display: flex; align-items: center; justify-content: center;
+      transition: background 0.1s;
+    }
+    #history-close:hover { background: #21262d; color: #e6edf3; }
+
+    /* Filter pills */
+    #history-filters {
+      display: flex;
+      gap: 6px;
+      padding: 10px 16px;
+      border-bottom: 1px solid #21262d;
+      flex-shrink: 0;
+    }
+    .filter-pill {
+      padding: 4px 10px;
+      border-radius: 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      border: 1px solid #30363d;
+      background: #0d1117;
+      color: #8b949e;
+      transition: all 0.15s;
+    }
+    .filter-pill:hover { border-color: #58a6ff; color: #58a6ff; }
+    .filter-pill.active { background: #1f3058; border-color: #58a6ff; color: #58a6ff; }
+
+    /* Stats */
+    #history-stats {
+      padding: 10px 16px;
+      font-size: 12px;
+      color: #8b949e;
+      border-bottom: 1px solid #21262d;
+      flex-shrink: 0;
+      min-height: 36px;
+    }
+
+    /* Point list */
+    #history-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0;
+    }
+    #history-list::-webkit-scrollbar { width: 4px; }
+    #history-list::-webkit-scrollbar-track { background: transparent; }
+    #history-list::-webkit-scrollbar-thumb { background: #30363d; border-radius: 2px; }
+
+    .history-point {
+      padding: 8px 16px;
+      border-bottom: 1px solid #0d1117;
+      cursor: pointer;
+      transition: background 0.1s;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .history-point:hover { background: #1c2128; }
+    .history-point.highlighted { background: #1f3058; }
+
+    .hp-index {
+      font-size: 10px;
+      color: #484f58;
+      min-width: 22px;
+      text-align: right;
+      padding-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+    .hp-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      margin-top: 4px;
+    }
+    .hp-body { flex: 1; min-width: 0; }
+    .hp-time { font-size: 12px; color: #e6edf3; font-weight: 500; }
+    .hp-coords { font-size: 11px; color: #8b949e; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .hp-ago { font-size: 10px; color: #484f58; margin-top: 1px; }
+
+    /* Loading spinner */
+    #history-loading {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 30px;
+      color: #8b949e;
+      font-size: 13px;
+      gap: 10px;
+    }
+    #history-loading.show { display: flex; }
+
+    .spinner {
+      width: 16px; height: 16px;
+      border: 2px solid #30363d;
+      border-top-color: #58a6ff;
+      border-radius: 50%;
+      animation: spin 0.7s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ── Map ── */
+    #map { flex: 1; z-index: 1; }
+
+    /* ── Custom marker ── */
+    .marker-ring {
+      position: absolute;
+      border-radius: 50%;
+      animation: ring-pulse 2.5s infinite;
+      opacity: 0;
+    }
+    @keyframes ring-pulse {
+      0%   { transform: scale(1);   opacity: 0.6; }
+      100% { transform: scale(2.8); opacity: 0; }
+    }
+
+    /* ── Tooltip ── */
+    .bleeper-tooltip {
+      background: #161b22 !important;
+      border: 1px solid #30363d !important;
+      border-radius: 10px !important;
+      padding: 0 !important;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.5) !important;
+      color: #e6edf3 !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+      min-width: 220px;
+    }
+    .bleeper-tooltip::before { display: none !important; }
+
+    .tt-inner { padding: 12px 14px; }
+    .tt-header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+    .tt-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+    .tt-name { font-weight: 600; font-size: 14px; }
+    .tt-row { display: flex; gap: 6px; font-size: 12px; color: #8b949e; margin-top: 4px; line-height: 1.5; }
+    .tt-row-label { color: #8b949e; min-width: 60px; }
+    .tt-row-val   { color: #e6edf3; }
+    .tt-footer {
+      padding: 8px 14px;
+      border-top: 1px solid #21262d;
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .tt-link { font-size: 11px; color: #58a6ff; text-decoration: none; display: flex; align-items: center; gap: 3px; }
+    .tt-link:hover { text-decoration: underline; }
+    .tt-link.orange { color: #f0883e; }
+
+    /* History point tooltip */
+    .hist-tooltip {
+      background: #161b22 !important;
+      border: 1px solid #30363d !important;
+      border-radius: 8px !important;
+      padding: 8px 12px !important;
+      font-size: 12px !important;
+      color: #e6edf3 !important;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+      white-space: nowrap !important;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4) !important;
+    }
+    .hist-tooltip::before { display: none !important; }
+
+    /* Source indicators */
+    .source-apple  { color: #58a6ff; font-size: 10px; }
+    .source-google { color: #4ade80; font-size: 10px; }
+    .stay-source { font-size: 10px; margin-left: 4px; }
+
+    /* Confidence */
+    .conf-bar { display: flex; gap: 3px; align-items: center; }
+    .conf-pip { width: 8px; height: 8px; border-radius: 2px; background: #30363d; }
+    .conf-pip.filled-0 { background: #f85149; }
+    .conf-pip.filled-1 { background: #e3b341; }
+    .conf-pip.filled-2 { background: #e3b341; }
+    .conf-pip.filled-3 { background: #3fb950; }
+
+    /* Stay rows in history list */
+    .stay-row {
+      border-bottom: 1px solid #0d1117;
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+    .stay-row:hover { background: #1c2128; }
+    .stay-row.highlighted { background: #1f3058; }
+    .stay-row.expanded { background: #161b22; border-bottom: none; }
+
+    .stay-header {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 16px;
+    }
+    .stay-count-badge {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 28px;
+      height: 18px;
+      border-radius: 9px;
+      font-size: 10px;
+      font-weight: 600;
+      padding: 0 6px;
+      flex-shrink: 0;
+      margin-top: 2px;
+    }
+    .stay-single { background: #21262d; color: #8b949e; }
+    .stay-multi  { background: #1f3058; color: #58a6ff; }
+
+    .stay-body { flex: 1; min-width: 0; }
+    .stay-time { font-size: 12px; color: #e6edf3; font-weight: 500; }
+    .stay-coords { font-size: 11px; color: #8b949e; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .stay-meta { font-size: 10px; color: #484f58; margin-top: 2px; }
+    .stay-expand-icon { font-size: 10px; color: #484f58; flex-shrink: 0; padding-top: 4px; transition: transform 0.15s; }
+    .stay-row.expanded .stay-expand-icon { transform: rotate(90deg); }
+    .stay-row.hidden-stay { opacity: 0.35; }
+    .stay-toggle-btn {
+      width: 18px; height: 18px;
+      border-radius: 4px;
+      background: #21262d;
+      border: 1px solid #30363d;
+      color: #8b949e;
+      font-size: 10px;
+      cursor: pointer;
+      flex-shrink: 0;
+      display: flex; align-items: center; justify-content: center;
+      margin-top: 2px;
+      transition: background 0.1s, color 0.1s;
+    }
+    .stay-toggle-btn:hover { background: #30363d; color: #e6edf3; }
+    .stay-toggle-btn.hidden { background: #21262d; color: #484f58; border-color: #21262d; }
+
+    .stay-detail {
+      display: none;
+      background: #0d1117;
+      border-bottom: 1px solid #21262d;
+      padding: 4px 0;
+    }
+    .stay-row.expanded + .stay-detail { display: block; }
+
+    .stay-ping {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 16px 5px 42px;
+      font-size: 11px;
+      color: #8b949e;
+      cursor: pointer;
+      border-left: 2px solid transparent;
+      transition: background 0.1s, border-color 0.1s;
+    }
+    .stay-ping:hover { background: #161b22; border-left-color: #30363d; }
+    .stay-ping-time { color: #e6edf3; min-width: 90px; font-variant-numeric: tabular-nums; }
+    .stay-ping-coords { font-variant-numeric: tabular-nums; }
+    .stay-ping-ago { color: #484f58; margin-left: auto; }
+
+    /* Toast */
+    #toast {
+      position: fixed;
+      bottom: 20px; left: 50%;
+      transform: translateX(-50%);
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 12px;
+      color: #8b949e;
+      z-index: 9999;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+    }
+    #toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+
+<div id="header">
+  <div id="header-left">
+    <div id="pulse-dot"></div>
+    <h1>🛰 bleeper <span>live map</span></h1>
+  </div>
+  <div id="status-bar">
+    <span id="tracker-count">—</span>
+    <span>·</span>
+    <span>refresh in <span id="countdown">30</span>s</span>
+    <span>·</span>
+    <span id="last-updated">—</span>
+  </div>
+</div>
+
+<div id="legend"></div>
+<div id="map"></div>
+
+<!-- History side panel -->
+<div id="history-panel">
+  <div id="history-panel-header">
+    <div id="history-panel-title">
+      <span id="history-panel-emoji">📍</span>
+      <span id="history-panel-name">History</span>
+    </div>
+    <button id="history-close">✕</button>
+  </div>
+
+  <div id="history-filters">
+    <div class="filter-pill" data-days="1">1d</div>
+    <div class="filter-pill" data-days="7">7d</div>
+    <div class="filter-pill" data-days="30">30d</div>
+    <div class="filter-pill active" data-days="all">All time</div>
+  </div>
+
+  <div id="history-stats">—</div>
+  <div id="history-loading"><div class="spinner"></div> Loading history…</div>
+  <div id="history-list"></div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+// ── Map init ───────────────────────────────────────────────────────────────────
+const map = L.map("map", { zoomControl: true, preferCanvas: false });
+L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+  maxZoom: 19,
+}).addTo(map);
+
+// ── State ──────────────────────────────────────────────────────────────────────
+let markers     = {};      // device_name → { marker, ring }
+let trackerData = [];
+let hidden      = new Set();
+let countdown   = 30;
+let countdownInt = null;
+
+// History state
+let historyDevice   = null;   // currently shown device_name
+let historyDays     = "all";
+let historyLayers   = [];     // misc layers (trail line)
+let historySegmentLines = []; // per-segment polylines [segIdx] between stay i and i+1
+let historyTrailColor = '#1abc9c'; // stored for rebuilds
+let historyStayLayers = {};   // stayIdx → { circle, pingDots[] } — per-stay map layers
+let historyPoints   = [];     // raw point data (all pings, oldest-first)
+let historyStays    = [];     // clustered stays, oldest-first
+let expandedStay    = -1;     // index of currently expanded stay row
+let hiddenStays     = new Set(); // stayIdx values hidden by user toggle
+let highlightedIdx  = -1;
+
+// ── Helpers ────────────────────────────────────────────────────────────────────
+function timeAgo(iso) {
+  if (!iso) return "unknown";
+  const s = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60)    return `${s}s ago`;
+  if (s < 3600)  return `${Math.floor(s/60)}m ago`;
+  if (s < 86400) return `${Math.floor(s/3600)}h ago`;
+  return `${Math.floor(s/86400)}d ago`;
+}
+
+function isAppleSource(pt) {
+  const src = (pt.source || (pt._raw && pt._raw.source) || "").toLowerCase();
+  return src.indexOf("google") === -1;
+}
+
+function isGoogleSource(pt) {
+  const src = (pt.source || (pt._raw && pt._raw.source) || "").toLowerCase();
+  return src.indexOf("google") !== -1;
+}
+
+function isStale(iso) {
+  if (!iso) return true;
+  const ageMs = Date.now() - new Date(iso).getTime();
+  return ageMs > 43200000;
+}
+
+function makeStaleIcon(color) {
+  return L.divIcon({
+    className: "",
+    iconSize:  [26, 26],
+    iconAnchor:[13, 13],
+    html: `<div class="stale-marker-inner">💀</div>`,
+  });
+}
+
+function fmtTime(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(undefined, {
+    month:"short", day:"numeric",
+    hour:"2-digit", minute:"2-digit", second:"2-digit",
+  });
+}
+
+function fmtTimeShort(iso) {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleString(undefined, {
+    month:"short", day:"numeric",
+    hour:"2-digit", minute:"2-digit",
+  });
+}
+
+function signalStr(conf) {
+  // conf is 0-3 from Apple; map to human label + color
+  const c = Math.max(0, Math.min(3, parseInt(conf) || 0));
+  const labels = ["No signal", "Weak", "Moderate", "Strong"];
+  const colors = ["#f85149",  "#e3b341", "#e3b341",  "#3fb950"];
+  return `<span style="color:${colors[c]}">${labels[c]}</span>`;
+}
+
+function confBar(conf) {
+  const n = Math.max(0, Math.min(3, parseInt(conf) || 0));
+  return [0,1,2].map(i =>
+    `<div class="conf-pip ${i < n+1 ? `filled-${n}` : ""}"></div>`
+  ).join("");
+}
+
+function makeIcon(color, size = 14) {
+  return L.divIcon({
+    className: "",
+    iconSize:  [size, size],
+    iconAnchor:[size/2, size/2],
+    html: `
+      <div style="position:relative;width:${size}px;height:${size}px;">
+        <div class="marker-ring" style="
+          width:${size}px;height:${size}px;
+          border:2px solid ${color};top:0;left:0;"></div>
+        <div style="
+          width:${size}px;height:${size}px;
+          border-radius:50%;background:${color};
+          border:2px solid rgba(255,255,255,0.3);
+          position:absolute;top:0;left:0;"></div>
+      </div>`,
+  });
+}
+
+function makeHistoryDotIcon(color, isNewest) {
+  const size = isNewest ? 10 : 7;
+  const opacity = isNewest ? 1 : 0.65;
+  return L.divIcon({
+    className: "",
+    iconSize:  [size, size],
+    iconAnchor:[size/2, size/2],
+    html: `<div style="
+      width:${size}px;height:${size}px;
+      border-radius:50%;
+      background:${color};
+      opacity:${opacity};
+      border:${isNewest ? "2px solid rgba(255,255,255,0.5)" : "1px solid rgba(0,0,0,0.3)"};
+    "></div>`,
+  });
+}
+
+function tooltipHTML(t) {
+  return `
+    <div class="tt-inner">
+      <div class="tt-header">
+        <div class="tt-dot" style="background:${t.color}"></div>
+        <div class="tt-name">${t.emoji} ${t.label}${isStale(t.timestamp) ? ' <span style="font-size:13px">💀</span>' : ''}</div>
+      </div>
+      ${isStale(t.timestamp) ? '<div style="background:#2d1515;padding:4px 14px;font-size:11px;color:#f85149;border-bottom:1px solid #3d2020">⚠ No ping in over 12h</div>' : ''}
+      <div class="tt-row">
+        <span class="tt-row-label">Last ping</span>
+        <span class="tt-row-val">${timeAgo(t.timestamp)}</span>
+      </div>
+      <div class="tt-row">
+        <span class="tt-row-label">Time</span>
+        <span class="tt-row-val">${fmtTime(t.timestamp)}</span>
+      </div>
+      <div class="tt-row">
+        <span class="tt-row-label">Address</span>
+        <span class="tt-row-val">${t.address || "Resolving…"}</span>
+      </div>
+      <div class="tt-row">
+        <span class="tt-row-label">Coords</span>
+        <span class="tt-row-val">${t.latitude.toFixed(6)}, ${t.longitude.toFixed(6)}</span>
+      </div>
+      <div class="tt-row">
+        <span class="tt-row-label">Confidence</span>
+        <span class="tt-row-val"><span class="conf-bar">${confBar(t.confidence)}</span></span>
+      </div>
+    </div>
+    <div class="tt-footer">
+      <a class="tt-link" href="${t.maps_url}" target="_blank">🗺 Google Maps ↗</a>
+      <a class="tt-link" href="https://www.openstreetmap.org/?mlat=${t.latitude}&mlon=${t.longitude}" target="_blank">🗺 OSM ↗</a>
+    </div>`;
+}
+
+// ── Legend ─────────────────────────────────────────────────────────────────────
+function buildLegend(trackers) {
+  const legend = document.getElementById("legend");
+  legend.innerHTML = "";
+  trackers.forEach(t => {
+    const isHistActive = historyDevice === t.device_name;
+    const stale        = isStale(t.timestamp);
+
+    const chip = document.createElement("div");
+    chip.className = "legend-chip" +
+      (hidden.has(t.device_name) ? " dimmed" : "") +
+      (isHistActive ? " history-active" : "") +
+      (stale && !isHistActive ? " stale" : "");
+    chip.dataset.device = t.device_name;
+
+    const histBtn = document.createElement("div");
+    histBtn.className = "history-btn" + (isHistActive ? " active" : "");
+    histBtn.title = "Show history trail";
+    histBtn.textContent = "⏱";
+
+    const staleHtml = stale && !t.no_data
+      ? `<span class="stale-icon" title="No ping in over ${43200000 / 3600}h">💀</span>` : "";
+
+    const timeLabel = t.no_data
+      ? `<span style="color:#484f58;font-style:italic">waiting for first ping…</span>`
+      : `<span class="legend-time">${stale ? "last seen " : ""}${timeAgo(t.timestamp)}</span>`;
+
+    chip.innerHTML = `
+      <div class="legend-dot" style="background:${t.no_data ? "#484f58" : t.color};opacity:${t.no_data ? 0.4 : 1}"></div>
+      <span class="legend-label" style="color:${t.no_data ? "#6e7681" : "#e6edf3"}">${t.emoji} ${t.label}</span>
+      ${staleHtml}
+      ${timeLabel}`;
+    chip.appendChild(histBtn);
+
+    chip.addEventListener("click", (e) => {
+      if (e.target === histBtn || histBtn.contains(e.target)) return;
+      toggleTracker(t.device_name);
+    });
+
+    histBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      if (historyDevice === t.device_name) {
+        closeHistoryPanel();
+      } else {
+        openHistoryPanel(t);
+      }
+    });
+
+    legend.appendChild(chip);
+  });
+}
+
+function toggleTracker(device_name) {
+  hidden.has(device_name) ? hidden.delete(device_name) : hidden.add(device_name);
+  applyVisibility();
+  buildLegend(trackerData);
+}
+
+function applyVisibility() {
+  Object.entries(markers).forEach(([name, {marker, ring}]) => {
+    if (hidden.has(name)) {
+      map.removeLayer(marker);
+      if (ring) map.removeLayer(ring);
+    } else {
+      marker.addTo(map);
+      if (ring) ring.addTo(map);
+    }
+  });
+}
+
+// ── History panel ───────────────────────────────────────────────────────────────
+function openHistoryPanel(tracker) {
+  historyDevice = tracker.device_name;
+  document.getElementById("history-panel-emoji").textContent = tracker.emoji;
+  document.getElementById("history-panel-name").textContent  = tracker.label;
+  document.getElementById("history-panel").classList.add("open");
+  buildLegend(trackerData);
+  loadHistory();
+}
+
+function closeHistoryPanel() {
+  historyDevice = null;
+  document.getElementById("history-panel").classList.remove("open");
+  clearHistoryLayers();
+  buildLegend(trackerData);
+}
+
+document.getElementById("history-close").addEventListener("click", closeHistoryPanel);
+
+// Filter pills
+document.querySelectorAll(".filter-pill").forEach(pill => {
+  pill.addEventListener("click", () => {
+    document.querySelectorAll(".filter-pill").forEach(p => p.classList.remove("active"));
+    pill.classList.add("active");
+    const d = pill.dataset.days;
+    historyDays = d === "all" ? "all" : parseFloat(d);
+    if (historyDevice) loadHistory();
+  });
+});
+
+// Client-side clustering fallback (mirrors cluster.py logic)
+const CLUSTER_RADIUS_M   = 200;  // metres
+
+function clusterPointsJS(points, radiusM) {
+  radiusM = radiusM || CLUSTER_RADIUS_M;
+  if (!points.length) return [];
+  function hav(la1, lo1, la2, lo2) {
+    const R = 6371000;
+    const p1 = la1 * Math.PI/180, p2 = la2 * Math.PI/180;
+    const dp = (la2-la1)*Math.PI/180, dl = (lo2-lo1)*Math.PI/180;
+    const a = Math.sin(dp/2)**2 + Math.cos(p1)*Math.cos(p2)*Math.sin(dl/2)**2;
+    return R * 2 * Math.asin(Math.sqrt(a));
+  }
+  function cen(grp) {
+    return [grp.reduce((s,p)=>s+p.latitude,0)/grp.length,
+            grp.reduce((s,p)=>s+p.longitude,0)/grp.length];
+  }
+  function ts(pt) { return pt.timestamp || pt.timestamp_iso || ""; }
+  function makeStay(grp) {
+    const [lat, lon] = cen(grp);
+    return { anchor_lat: lat, anchor_lon: lon,
+             first_ts: ts(grp[0]), last_ts: ts(grp[grp.length-1]),
+             count: grp.length, points: grp };
+  }
+  const sorted = [...points].sort((a,b) => ts(a).localeCompare(ts(b)));
+  const stays = [];
+  let group = [sorted[0]];
+  let alat = sorted[0].latitude, alon = sorted[0].longitude;
+  for (let i = 1; i < sorted.length; i++) {
+    const pt = sorted[i];
+    if (hav(alat, alon, pt.latitude, pt.longitude) <= radiusM) {
+      group.push(pt);
+    } else {
+      stays.push(makeStay(group));
+      group = [pt]; alat = pt.latitude; alon = pt.longitude;
+    }
+  }
+  stays.push(makeStay(group));
+  return stays;
+}
+
+async function loadHistory() {
+  if (!historyDevice) return;
+  clearHistoryLayers();
+  expandedStay = -1;
+
+  const statsEl   = document.getElementById("history-stats");
+  const listEl    = document.getElementById("history-list");
+  const loadingEl = document.getElementById("history-loading");
+
+  statsEl.textContent = "";
+  listEl.innerHTML    = "";
+  loadingEl.classList.add("show");
+
+  try {
+    const daysParam = historyDays === "all" ? "all" : historyDays;
+    const resp = await fetch(`/api/history/${encodeURIComponent(historyDevice)}?days=${daysParam}`);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+
+    loadingEl.classList.remove("show");
+    historyPoints = data.points || [];
+    historyStays  = data.stays  || [];
+
+    if (!historyPoints.length) {
+      statsEl.textContent = "No history found for this period.";
+      return;
+    }
+
+    // Safety: if server returned no stays (clustering failed), build them client-side
+    if (!historyStays.length && historyPoints.length) {
+      console.warn("Server returned 0 stays — running client-side clustering");
+      historyStays = clusterPointsJS(historyPoints, CLUSTER_RADIUS_M);
+    }
+
+    const label = historyDays === "all" ? "all time" :
+                  historyDays === 1    ? "last 24h" :
+                  `last ${historyDays}d`;
+    const multiStays = historyStays.filter(s => s.count > 1).length;
+    const applePingCount  = historyPoints.filter(p => (p.source || "").indexOf("google") === -1).length;
+    const googlePingCount = historyPoints.length - applePingCount;
+    let srcStr = "";
+    if (applePingCount > 0 && googlePingCount > 0) {
+      srcStr = ` · <span style="color:#58a6ff">${applePingCount}× Apple</span> <span style="color:#4ade80">${googlePingCount}× Google</span>`;
+    } else if (googlePingCount > 0) {
+      srcStr = ` · <span style="color:#4ade80">Google FMDN</span>`;
+    } else {
+      srcStr = ` · <span style="color:#58a6ff">Apple Find My</span>`;
+    }
+    statsEl.innerHTML =
+      `<strong style="color:#e6edf3">${historyPoints.length}</strong> pings · ` +
+      `<strong style="color:#e6edf3">${historyStays.length}</strong> location${historyStays.length !== 1 ? "s" : ""} · ${label}${srcStr}`;
+
+    drawHistoryTrail(data.color, historyStays);
+    buildStayList(listEl, data.color, historyStays);
+
+  } catch (e) {
+    loadingEl.classList.remove("show");
+    statsEl.textContent = `Error loading history: ${e.message}`;
+    console.error("History fetch error:", e);
+  }
+}
+
+function buildStayList(listEl, color, stays) {
+  const reversed = [...stays].reverse();
+  reversed.forEach((stay, revIdx) => {
+    const stayIdx = stays.length - 1 - revIdx;
+    const isMulti = stay.count > 1;
+    const isHidden = hiddenStays.has(stayIdx);
+
+    const row = document.createElement("div");
+    row.className = "stay-row" + (isHidden ? " hidden-stay" : "");
+    row.dataset.stayIdx = stayIdx;
+
+    const timeStr  = fmtTimeShort(stay.last_ts);
+    const rangeStr = isMulti ? `${fmtTimeShort(stay.first_ts)} → ${fmtTimeShort(stay.last_ts)}` : timeStr;
+    const coordStr = `~${stay.anchor_lat.toFixed(5)}, ${stay.anchor_lon.toFixed(5)}`;
+    const pingStr  = isMulti ? `pinged ${stay.count} times` : "1 ping";
+    const ageStr   = timeAgo(stay.last_ts);
+
+    row.innerHTML = `
+      <div class="stay-header">
+        <div class="stay-toggle-btn${isHidden ? " hidden" : ""}" data-stay="${stayIdx}" title="Toggle visibility">◉</div>
+        <div class="stay-count-badge ${isMulti ? "stay-multi" : "stay-single"}">${stay.count}</div>
+        <div class="hp-dot" style="background:${color};width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:5px"></div>
+        <div class="stay-body">
+          <div class="stay-time">${isMulti ? rangeStr : timeStr}</div>
+          <div class="stay-coords">${coordStr}</div>
+          <div class="stay-meta">${pingStr} · ${ageStr}</div>
+        </div>
+        ${isMulti ? '<div class="stay-expand-icon">▶</div>' : ""}
+      </div>`;
+
+    // Toggle visibility button
+    row.querySelector(".stay-toggle-btn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      toggleStayVisibility(stayIdx, row, e.currentTarget);
+    });
+
+    // Click body → pan + expand (multi) or pan (single)
+    row.querySelector(".stay-body").addEventListener("click", () => {
+      map.setView([stay.anchor_lat, stay.anchor_lon], 17, { animate: true });
+      highlightStay(stayIdx);
+    });
+
+    if (isMulti) {
+      const expandIcon = row.querySelector(".stay-expand-icon");
+      if (expandIcon) {
+        expandIcon.addEventListener("click", (e) => {
+          e.stopPropagation();
+          toggleStayExpand(stayIdx, row, detail, color, stay);
+        });
+      }
+    }
+
+    listEl.appendChild(row);
+
+    // Expandable ping list
+    const detail = document.createElement("div");
+    detail.className = "stay-detail";
+    if (isMulti) {
+      [...stay.points].reverse().forEach((pt) => {
+        const ping = document.createElement("div");
+        ping.className = "stay-ping";
+        const src = pt.source || (pt._raw && pt._raw.source) || "apple";
+        const srcLabel = src.indexOf("google") !== -1
+          ? '<span class="source-google">G</span>'
+          : '<span class="source-apple">A</span>';
+        ping.innerHTML = `
+          ${srcLabel}
+          <span class="stay-ping-time">${fmtTimeShort(pt.timestamp || pt.timestamp_iso)}</span>
+          <span class="stay-ping-coords">${pt.latitude.toFixed(6)}, ${pt.longitude.toFixed(6)}</span>
+          <span class="stay-ping-ago">${timeAgo(pt.timestamp || pt.timestamp_iso)}</span>`;
+        ping.addEventListener("click", (e) => {
+          e.stopPropagation();
+          map.setView([pt.latitude, pt.longitude], 18, { animate: true });
+        });
+        detail.appendChild(ping);
+      });
+    }
+    listEl.appendChild(detail);
+  });
+}
+
+// ── Trail segment helpers ──────────────────────────────────────────────────────
+// Each consecutive pair of visible, non-expanded stays gets its own polyline
+// segment so we can hide individual segments when either endpoint is hidden/expanded.
+
+function _isStayVisible(idx) {
+  return !hiddenStays.has(idx) && idx !== expandedStay;
+}
+
+function _segmentKey(a, b) { return `${a}-${b}`; }
+
+function rebuildTrailSegments() {
+  // Remove all existing segments
+  historySegmentLines.forEach(l => { try { map.removeLayer(l); } catch(e){} });
+  historySegmentLines = [];
+
+  if (historyStays.length < 2) return;
+
+  for (let i = 0; i < historyStays.length - 1; i++) {
+    const j = i + 1;
+    // Only draw segment if BOTH endpoints are visible (not hidden, not expanded)
+    if (!_isStayVisible(i) || !_isStayVisible(j)) continue;
+
+    const a = historyStays[i], b = historyStays[j];
+    const seg = L.polyline(
+      [[a.anchor_lat, a.anchor_lon], [b.anchor_lat, b.anchor_lon]],
+      { color: historyTrailColor, weight: 2, opacity: 0.45, dashArray: "5 5" }
+    ).addTo(map);
+    historySegmentLines.push(seg);
+  }
+}
+
+// ── Toggle visibility ───────────────────────────────────────────────────────────
+function toggleStayVisibility(stayIdx, row, btn) {
+  const isHiding = !hiddenStays.has(stayIdx);
+  if (isHiding) {
+    hiddenStays.add(stayIdx);
+    row.classList.add("hidden-stay");
+    btn.classList.add("hidden");
+  } else {
+    hiddenStays.delete(stayIdx);
+    row.classList.remove("hidden-stay");
+    btn.classList.remove("hidden");
+  }
+
+  const layers = historyStayLayers[stayIdx];
+  if (layers) {
+    const hide = hiddenStays.has(stayIdx);
+    // Hide/show the circle (or ping dots if expanded)
+    [layers.circle, ...(layers.pingDots || [])].forEach(l => {
+      if (!l) return;
+      if (hide) { try { map.removeLayer(l); } catch(e){} }
+      else      { try { l.addTo(map);       } catch(e){} }
+    });
+  }
+
+  rebuildTrailSegments();
+}
+
+// ── Expand / collapse ───────────────────────────────────────────────────────────
+function toggleStayExpand(stayIdx, row, detail, color, stay) {
+  const isOpen = row.classList.contains("expanded");
+
+  // Collapse previously expanded stay
+  const prevIdx = expandedStay;
+  document.querySelectorAll(".stay-row.expanded").forEach(r => r.classList.remove("expanded"));
+
+  if (prevIdx >= 0 && prevIdx !== stayIdx) {
+    const prev = historyStayLayers[prevIdx];
+    if (prev) {
+      (prev.pingDots || []).forEach(d => { try { map.removeLayer(d); } catch(e){} });
+      prev.pingDots = [];
+      if (!hiddenStays.has(prevIdx) && prev.circle) {
+        try { prev.circle.addTo(map); } catch(e){}
+      }
+    }
+  }
+
+  if (!isOpen) {
+    row.classList.add("expanded");
+    expandedStay = stayIdx;
+
+    const layers = historyStayLayers[stayIdx];
+    if (layers) {
+      // Hide summary circle
+      try { map.removeLayer(layers.circle); } catch(e){}
+
+      // Draw individual ping dots with signal strength tooltip
+      layers.pingDots = stay.points.map((pt, pi) => {
+        const isNewest = pi === stay.points.length - 1;
+        const conf     = pt.confidence !== undefined ? pt.confidence : (pt._raw && pt._raw.confidence);
+        const dot = L.marker([pt.latitude, pt.longitude], {
+          icon: makeHistoryDotIcon(color, isNewest),
+          zIndexOffset: isNewest ? 50 : 0,
+        });
+        if (!hiddenStays.has(stayIdx)) dot.addTo(map);
+
+        const ts_ = pt.timestamp || pt.timestamp_iso || "";
+        const src_ = pt.source || (pt._raw && pt._raw.source) || "apple";
+        const srcStr_ = src_ === "google_fmdn" ? '<span style="color:#4ade80">Google FMDN</span>' : '<span style="color:#58a6ff">Apple Find My</span>';
+        dot.bindTooltip(
+          `<strong>${fmtTimeShort(ts_)}</strong><br>` +
+          `${pt.latitude.toFixed(6)}, ${pt.longitude.toFixed(6)}<br>` +
+          `Signal: ${signalStr(conf)} · ${srcStr_}<br>` +
+          `<span style="color:#8b949e">${timeAgo(ts_)}</span>`,
+          { className: "hist-tooltip", direction: "top", offset: [0, -8], opacity: 1 }
+        );
+        dot.on("click", () => map.setView([pt.latitude, pt.longitude], 18, { animate: true }));
+        return dot;
+      });
+
+      // Fit to dots
+      const bounds = L.latLngBounds(stay.points.map(p => [p.latitude, p.longitude]));
+      map.fitBounds(bounds, { padding: [40, 40], maxZoom: 18 });
+    }
+  } else {
+    // Collapse
+    expandedStay = -1;
+    const layers = historyStayLayers[stayIdx];
+    if (layers) {
+      (layers.pingDots || []).forEach(d => { try { map.removeLayer(d); } catch(e){} });
+      layers.pingDots = [];
+      if (!hiddenStays.has(stayIdx) && layers.circle) {
+        try { layers.circle.addTo(map); } catch(e){}
+      }
+    }
+  }
+
+  // Always rebuild segments after any expand/collapse change
+  rebuildTrailSegments();
+}
+
+// ── Draw full trail ─────────────────────────────────────────────────────────────
+function drawHistoryTrail(color, stays) {
+  clearHistoryLayers();
+  historyStays        = stays;
+  hiddenStays.clear();
+  historyStayLayers   = {};
+  historyTrailColor   = color;
+
+  stays.forEach((stay, i) => {
+    const isNewest = i === stays.length - 1;
+    const isMulti  = stay.count > 1;
+    let mapLayer;
+
+    if (isMulti) {
+      const radius = Math.min(8 + stay.count * 1.5, 40);
+      mapLayer = L.circleMarker([stay.anchor_lat, stay.anchor_lon], {
+        radius,
+        color,
+        fillColor:   color,
+        fillOpacity: isNewest ? 0.5 : 0.25,
+        weight:      isNewest ? 2.5 : 1.5,
+        opacity:     isNewest ? 1   : 0.7,
+      }).addTo(map);
+
+      const rangeStr = `${fmtTimeShort(stay.first_ts)} → ${fmtTimeShort(stay.last_ts)}`;
+      const avgConf = stay.points.reduce((s,p)=>s+(p.confidence||0),0) / stay.count;
+      const applePings  = stay.points.filter(p => isAppleSource(p)).length;
+      const googlePings = stay.count - applePings;
+      const srcBreakdown = [
+        applePings  > 0 ? `<span style="color:#58a6ff">${applePings}× Apple</span>` : "",
+        googlePings > 0 ? `<span style="color:#4ade80">${googlePings}× Google</span>` : "",
+      ].filter(Boolean).join(" · ");
+      mapLayer.bindTooltip(
+        `<strong>${rangeStr}</strong><br>` +
+        `~${stay.anchor_lat.toFixed(5)}, ${stay.anchor_lon.toFixed(5)}<br>` +
+        `${srcBreakdown}<br>` +
+        `Signal: ${signalStr(avgConf)} · ` +
+        `<span style="color:#8b949e">${timeAgo(stay.last_ts)}</span>`,
+        { className: "hist-tooltip", direction: "top", offset: [0, -radius-2], opacity: 1 }
+      );
+    } else {
+      mapLayer = L.marker([stay.anchor_lat, stay.anchor_lon], {
+        icon: makeHistoryDotIcon(color, isNewest),
+        zIndexOffset: isNewest ? 100 : 0,
+      }).addTo(map);
+
+      const conf = stay.points[0] && stay.points[0].confidence;
+      mapLayer.bindTooltip(
+        `<strong>${fmtTimeShort(stay.last_ts)}</strong><br>` +
+        `${stay.anchor_lat.toFixed(6)}, ${stay.anchor_lon.toFixed(6)}<br>` +
+        `Signal: ${signalStr(conf)} · ` +
+        `<span style="color:#8b949e">${timeAgo(stay.last_ts)}</span>`,
+        { className: "hist-tooltip", direction: "top", offset: [0, -8], opacity: 1 }
+      );
+    }
+
+    mapLayer.on("click", () => { highlightStay(i); scrollListToStay(i); });
+    historyStayLayers[i] = { circle: mapLayer, pingDots: [] };
+  });
+
+  rebuildTrailSegments();
+
+  if (stays.length) {
+    const bounds = L.latLngBounds(stays.map(s => [s.anchor_lat, s.anchor_lon]));
+    map.fitBounds(bounds, { padding: [50, 50], maxZoom: 17 });
+  }
+}
+
+function clearHistoryLayers() {
+  historyLayers.forEach(l => { try { map.removeLayer(l); } catch(e){} });
+  historyLayers = [];
+  historySegmentLines.forEach(l => { try { map.removeLayer(l); } catch(e){} });
+  historySegmentLines = [];
+  Object.values(historyStayLayers).forEach(({circle, pingDots}) => {
+    try { map.removeLayer(circle); } catch(e){}
+    (pingDots||[]).forEach(d => { try { map.removeLayer(d); } catch(e){} });
+  });
+  historyStayLayers = {};
+  hiddenStays.clear();
+  expandedStay  = -1;
+  highlightedIdx = -1;
+}
+
+function highlightStay(stayIdx) {
+  document.querySelectorAll(".stay-row").forEach(el => el.classList.remove("highlighted"));
+  const rows = document.querySelectorAll(".stay-row");
+  // list is reversed: stays.length-1-stayIdx = position in reversed list
+  const listPos = historyStays.length - 1 - stayIdx;
+  if (rows[listPos]) rows[listPos].classList.add("highlighted");
+  highlightedIdx = stayIdx;
+}
+
+function scrollListToStay(stayIdx) {
+  const rows    = document.querySelectorAll(".stay-row");
+  const listPos = historyStays.length - 1 - stayIdx;
+  if (rows[listPos]) rows[listPos].scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// ── Marker management ──────────────────────────────────────────────────────────
+// ── Marker management ──────────────────────────────────────────────────────────
+function updateMarkers(trackers) {
+  const seen = new Set();
+  trackers.forEach(t => {
+    seen.add(t.device_name);
+
+    // If no data yet — remove any existing marker, don't place one
+    if (t.no_data || t.latitude === null || t.longitude === null) {
+      if (markers[t.device_name]) {
+        const {marker, ring} = markers[t.device_name];
+        try { map.removeLayer(marker); } catch(e){}
+        try { if (ring) map.removeLayer(ring); } catch(e){}
+        delete markers[t.device_name];
+      }
+      return;
+    }
+
+    const latlng = [t.latitude, t.longitude];
+    const tip    = tooltipHTML(t);
+    if (markers[t.device_name]) {
+      const {marker, ring} = markers[t.device_name];
+      const stale__ = isStale(t.timestamp);
+      marker.setLatLng(latlng);
+      marker.setIcon(stale__ ? makeStaleIcon(t.color) : makeIcon(t.color));
+      marker.setTooltipContent(tip);
+      if (ring) ring.setLatLng(latlng);
+    } else {
+      const stale_  = isStale(t.timestamp);
+      const icon_   = stale_ ? makeStaleIcon(t.color) : makeIcon(t.color);
+      const marker = L.marker(latlng, { icon: icon_ })
+        .bindTooltip(tip, {
+          className:   "bleeper-tooltip",
+          direction:   "top",
+          offset:      [0, stale_ ? -13 : -10],
+          opacity:     1,
+          permanent:   false,
+          interactive: true,
+        });
+      const ring = L.circle(latlng, {
+        radius: stale_ ? 120 : 60,
+        color: stale_ ? "#f85149" : t.color,
+        fillColor: stale_ ? "#f85149" : t.color,
+        fillOpacity: stale_ ? 0.04 : 0.08,
+        weight: 1, opacity: stale_ ? 0.2 : 0.4,
+      });
+      markers[t.device_name] = {marker, ring};
+      if (!hidden.has(t.device_name)) {
+        ring.addTo(map);
+        marker.addTo(map);
+      }
+    }
+  });
+
+  Object.keys(markers).forEach(name => {
+    if (!seen.has(name)) {
+      map.removeLayer(markers[name].marker);
+      if (markers[name].ring) map.removeLayer(markers[name].ring);
+      delete markers[name];
+    }
+  });
+}
+
+function fitToTrackers(trackers) {
+  if (!trackers.length) return;
+  if (trackers.length === 1) {
+    map.setView([trackers[0].latitude, trackers[0].longitude], 15);
+  } else {
+    map.fitBounds(L.latLngBounds(trackers.map(t => [t.latitude, t.longitude])), { padding: [60,60] });
+  }
+}
+
+// ── Data fetching ──────────────────────────────────────────────────────────────
+let firstLoad = true;
+
+async function fetchAndUpdate() {
+  try {
+    const resp = await fetch("/api/trackers");
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const data = await resp.json();
+    trackerData = data.trackers || [];
+
+    updateMarkers(trackerData);
+    buildLegend(trackerData);
+
+    const activeTrackers  = trackerData.filter(t => !t.no_data).length;
+    const pendingTrackers = trackerData.filter(t => t.no_data).length;
+    let countStr = `${trackerData.length} tracker${trackerData.length !== 1 ? "s" : ""}`;
+    if (pendingTrackers > 0) countStr += ` (${pendingTrackers} waiting)`;
+    document.getElementById("tracker-count").textContent = countStr;
+    if (data.updated_at) {
+      document.getElementById("last-updated").textContent =
+        `updated ${new Date(data.updated_at * 1000).toLocaleTimeString()}`;
+    }
+    if (firstLoad && trackerData.length) {
+      fitToTrackers(trackerData);
+      firstLoad = false;
+    }
+    showToast("Map refreshed");
+  } catch (e) {
+    console.error("Fetch error:", e);
+    showToast("Refresh failed — retrying soon");
+  }
+}
+
+// ── Countdown & auto-refresh ───────────────────────────────────────────────────
+function startCountdown() {
+  countdown = 30;
+  clearInterval(countdownInt);
+  countdownInt = setInterval(() => {
+    countdown--;
+    document.getElementById("countdown").textContent = countdown;
+    if (countdown <= 0) {
+      clearInterval(countdownInt);
+      fetchAndUpdate().then(startCountdown);
+    }
+  }, 1000);
+}
+
+// ── Toast ──────────────────────────────────────────────────────────────────────
+let toastTimeout;
+function showToast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimeout);
+  toastTimeout = setTimeout(() => el.classList.remove("show"), 2000);
+}
+
+// ── Init ───────────────────────────────────────────────────────────────────────
+map.setView([20, 0], 2);
+fetchAndUpdate().then(startCountdown);
+</script>
+</body>
+</html>

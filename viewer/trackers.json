@@ -1,0 +1,20 @@
+[
+  {
+    "device_name": "bloop",
+    "label": "Bloop",
+    "color": "cyan",
+    "emoji": "\ud83d\udccd"
+  },
+  {
+    "device_name": "ct",
+    "label": "Ct",
+    "color": "green",
+    "emoji": "\ud83d\udd35"
+  },
+  {
+    "device_name": "willow",
+    "label": "Willow",
+    "color": "yellow",
+    "emoji": "\ud83d\udfe2"
+  }
+]

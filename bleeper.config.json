@@ -1,0 +1,20 @@
+{
+  "networks": {
+    "apple_findmy": true,
+    "google_fmdn": true
+  },
+  "clustering": {
+    "radius_m": 1
+  },
+  "map": {
+    "port": 7474,
+    "refresh_interval_s": 30
+  },
+  "poller": {
+    "poll_interval_s": 60
+  },
+  "display": {
+    "tracker_dots": true,
+    "stale_hours": 1
+  }
+}
